@@ -49,8 +49,8 @@ test('worker serves /miner.yaml byte-identical to the local descriptor', async (
   assert.equal(await res.text(), readFileSync(new URL('../telegraph/miner.yaml', import.meta.url), 'utf8'));
 });
 
-test('worker /research unparseable question => 400', async () => {
-  const res = await get('/research?question=what%20is%20the%20meaning%20of%20life');
+test('worker /research empty question => 400', async () => {
+  const res = await get('/research?question=');
   assert.equal(res.status, 400);
   assert.equal((await res.json()).error, 'INVALID_INPUT');
 });

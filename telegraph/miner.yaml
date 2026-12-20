@@ -7,9 +7,13 @@ base_url: https://publichealth-evidence.clientservices-907.workers.dev
 description: >-
   Grounded public-health evidence read live from the WHO Global Health
   Observatory (GHO) OData API at request time, keyless and with no API key.
-  Compares published vaccination coverage (e.g. measles MCV1/MCV2, DTP3) and
-  disease incidence / reported-case counts (measles, polio, tuberculosis)
-  across countries, WHO regions and years. Every number is an actual fetched
+  Compares published vaccination coverage (e.g. measles MCV1/MCV2, DTP3,
+  polio, HPV, hepatitis B) and disease incidence / reported-case counts
+  (measles, polio, tuberculosis, malaria) across countries, WHO regions, the
+  global aggregate and years; other GHO statistics (mortality, life
+  expectancy, HIV prevalence, nutrition, water) are resolved through the live
+  GHO indicator catalogue. A question that names no place is answered with
+  the global figure and every WHO region. Every number is an actual fetched
   GHO record returned with its units (percent, reported-case count, or rate
   per 100 000), its as-of / last-revision date, uncertainty bounds when
   present, the country/region, and explicit denominator and comparability
@@ -61,15 +65,18 @@ endpoints:
       RESEARCH_QUERY_GENERAL. Pass ?question= in plain words, e.g. "measles
       vaccination coverage in Nigeria in 2022" or "reported measles cases in
       Nigeria and Germany in 2022". Reads the disease/measure, the countries
-      (ISO3) or WHO regions, and the years from the question, resolves them to
-      GHO indicator codes, and queries the WHO GHO OData API live. Returns a
-      one-paragraph answer stating each country/year value with units, the
-      last-revision date, region and uncertainty bounds, plus an explicit
-      denominator/comparability caveat; the reproducible API query URLs in
-      sources; and the normalized records. HTTP 400 when no indicator or
-      country/region can be read, 502 when the GHO API cannot be read. When
-      resolvable but no record exists, answers "no GHO record found" (200),
-      never a fabricated number.
+      (ISO3), WHO regions or "global", and the years from the question,
+      resolves them to GHO indicator codes (curated codes first, else the live
+      GHO indicator catalogue), and queries the WHO GHO OData API live. With no
+      place named it answers for the global aggregate and every WHO region,
+      and names the highest/lowest when asked. Returns a one-paragraph answer
+      stating each place/year value with units, the last-revision date, region
+      and uncertainty bounds, plus an explicit denominator/comparability
+      caveat; the reproducible API query URLs in sources; and the normalized
+      records. Every non-empty question gets a 200 answer: when GHO holds no
+      matching statistic or record the answer says so and never fabricates a
+      number. HTTP 400 only for an empty or over-long question, 502 when the
+      GHO API cannot be read.
     params:
       query:
         required:

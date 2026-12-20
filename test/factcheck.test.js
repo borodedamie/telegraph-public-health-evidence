@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { installFetch, ghoRouter } from './fixtures.js';
+import { installFetch, ghoRouter, NGA_MCV1_2022 } from './fixtures.js';
 
 process.env.GHO_MIN_GAP_MS = '0';
 const { clearCache, InputError } = await import('../src/http.js');
@@ -86,4 +86,26 @@ test('wrong number in a non-comparable unit is Unverified, never False', async (
   const out = await factCheck({ claim: 'Nigeria had 500 measles cases per 100,000 population in 2022.' });
   assert.equal(out.verdict, 'Unverified');
   assert.match(out.reasoning, /Not comparable/);
+});
+
+test('digits inside a name (MCV2) are not the claimed value', async () => {
+  const { parseQuery } = await import('../src/parse.js');
+  assert.equal(parseQuery('The African Region has the lowest MCV2 coverage of any WHO region.').claimed, null);
+  assert.equal(parseQuery('COVID-19 cases in Nigeria').claimed, null);
+  assert.equal(parseQuery('MCV2 coverage in Nigeria was 40% in 2022').claimed.value, 40);
+});
+
+test('ranking claim ("lowest of any WHO region") is judged across every region', async () => {
+  const reg = (code, v) => ({ ...NGA_MCV1_2022, IndicatorCode: 'MCV2', SpatialDimType: 'REGION', SpatialDim: code, ParentLocation: null, NumericValue: v, Value: String(v) });
+  installFetch(ghoRouter((url) => (url.includes('/MCV2') ? { body: { value: [reg('AFR', 58), reg('EUR', 91), reg('EMR', 74)] } } : null)));
+  const yes = await factCheck({ claim: 'The African Region has the lowest MCV2 coverage of any WHO region.' });
+  assert.equal(yes.verdict, 'True');
+  assert.match(yes.reasoning, /Africa 58%.*Eastern Mediterranean 74%.*Europe 91%/);
+  const no = await factCheck({ claim: 'Europe has the lowest MCV2 coverage of any WHO region.' });
+  assert.equal(no.verdict, 'False');
+});
+
+test('vaccine efficacy is not a GHO statistic => Unverified, never compared with coverage', async () => {
+  const out = await factCheck({ claim: 'The measles vaccine is 97% effective after two doses.' });
+  assert.equal(out.verdict, 'Unverified');
 });

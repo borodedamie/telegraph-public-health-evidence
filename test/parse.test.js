@@ -79,8 +79,8 @@ const TABLE = [
   ['tell us measles coverage in Kenya in 2021', ['WHS8_110'], ['KEN'], []],
   ['measles cases in the Democratic Republic of the Congo in 2022', ['WHS3_62'], ['COD'], []],
   ['measles cases in the Congo in 2022', ['WHS3_62'], ['COG'], []],
-  ['polio coverage in North Korea in 2020', ['poliov'], ['PRK'], []],
-  ['polio coverage in South Korea in 2020', ['poliov'], ['KOR'], []],
+  ['polio coverage in North Korea in 2020', ['WHS4_544'], ['PRK'], []],
+  ['polio coverage in South Korea in 2020', ['WHS4_544'], ['KOR'], []],
   ['polio cases in Pakistan and Afghanistan 2021', ['WHS3_49'], ['PAK', 'AFG'], []],
   ['DTP3 coverage in Niger in 2022', ['WHS4_100'], ['NER'], []],
   ['DTP3 coverage in Nigeria and Niger', ['WHS4_100'], ['NGA', 'NER'], []],
@@ -110,3 +110,8 @@ for (const [q, codes, countries, regions] of TABLE) {
     assert.deepEqual(p.regions, regions, 'regions');
   });
 }
+
+test('parse: tuberculosis deaths route to the TB deaths count and rate', () => {
+  assert.deepEqual(parseQuery('How many people die of tuberculosis each year globally?').indicatorCodes, ['TB_e_mort_exc_tbhiv_num', 'MDG_0000000017']);
+  assert.deepEqual(parseQuery('TB incidence in India').indicatorCodes, ['MDG_0000000020']);
+});

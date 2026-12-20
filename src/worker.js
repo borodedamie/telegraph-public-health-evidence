@@ -59,10 +59,15 @@ export default {
       const handler = ROUTES[url.pathname];
       if (!handler) return json(404, { error: 'NO_ROUTE', message: `no endpoint ${url.pathname}` });
       if (!['GET', 'POST'].includes(request.method)) return json(405, { error: 'METHOD', message: 'use GET or POST' });
-      const out = await handler(await readInput(request, url));
+      const input = await readInput(request, url);
+      // Logged (Workers Logs) so the node's validation questions can be reviewed after a rejection.
+      console.log(JSON.stringify({ path: url.pathname, q: String(input.question ?? input.claim ?? '').slice(0, 500) }));
+      const out = await handler(input);
+      console.log(JSON.stringify({ path: url.pathname, status: 200, brief: out.brief ?? out.verdict }));
       return json(200, out);
     } catch (err) {
       const message = err?.message ?? String(err);
+      console.log(JSON.stringify({ path: url.pathname, error: message }));
       if (err instanceof InputError) return json(400, { error: 'INVALID_INPUT', message });
       if (err instanceof UpstreamError || err?.upstream) {
         return json(502, { error: 'UPSTREAM_UNAVAILABLE', message: `${message}. This is not a finding about the question.` });

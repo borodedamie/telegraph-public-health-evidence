@@ -3,7 +3,7 @@
 // denominator/units/year framing => Misleading. Reasoning quotes the record.
 import { InputError } from '../http.js';
 import { parseQuery, countryLabel } from '../parse.js';
-import { fetchParsed } from './common.js';
+import { fetchWithFallback, resolveIndicators, OUT_OF_SCOPE, ALL_REGIONS } from './common.js';
 import { INDICATORS, REGION_NAMES, fmtNumber, unitSuffix, recordQuote } from '../sources/gho.js';
 
 const ROUND_TOL = 0.5; // values are reported rounded (e.g. integer percent)
@@ -69,18 +69,41 @@ export async function factCheck(input) {
   if (claim.length > 600) throw new InputError('claim may be at most 600 characters');
   const p = parseQuery(claim);
 
-  if (!p.indicatorCodes.length || (!p.countries.length && !p.regions.length)) {
+  if (!OUT_OF_SCOPE.test(claim)) await resolveIndicators(p);
+  if (OUT_OF_SCOPE.test(claim) || !p.indicatorCodes.length) {
     return {
       claim,
       verdict: 'Unverified',
-      reasoning: 'The claim does not name a public-health indicator and country/WHO region that the WHO Global Health Observatory holds, so it cannot be checked against this register. Unverified means "not checkable here", not False.',
+      reasoning: 'The claim does not name a public-health statistic that the WHO Global Health Observatory holds (its indicator catalogue was searched live), so it cannot be checked against this register. Unverified means "not checkable here", not False.',
       sources: [],
     };
   }
 
-  const { records, sources } = await fetchParsed(p);
-  const spatialNames = [...p.countries.map(countryLabel), ...p.regions.map((c) => REGION_NAMES[c] ?? c)];
-  const names = p.indicatorCodes.map((c) => INDICATORS[c]?.short ?? c).join(' / ');
+  // "X region has the lowest/highest ... of any region": a ranking claim, judged across every WHO region.
+  const superlative = claim.match(/\b(highest|lowest|most|least|best|worst)\b/i)?.[1].toLowerCase();
+  const subject = p.regions.length === 1 && !p.countries.length && p.regions[0] !== 'GLOBAL' ? p.regions[0] : null;
+  if (superlative && subject && !p.claimed) {
+    const { records: all, sources: rs } = await fetchWithFallback({ ...p, regions: ALL_REGIONS.filter((r) => r !== 'GLOBAL') });
+    const pool = all.filter((r) => r.numericValue != null && (!p.years.length || p.years.includes(r.year)));
+    if (pool.length >= 2) {
+      const max = /highest|most|best/.test(superlative);
+      const top = pool.reduce((a, b) => ((max ? b.numericValue > a.numericValue : b.numericValue < a.numericValue) ? b : a));
+      const ok = top.iso3 === subject;
+      const list = [...pool].sort((a, b) => (max ? b.numericValue - a.numericValue : a.numericValue - b.numericValue))
+        .map((r) => `${r.country} ${fmtNumber(r.numericValue)}${unitSuffix(r.units)} (${r.year})`).join('; ');
+      return {
+        claim,
+        verdict: ok ? 'True' : 'False',
+        reasoning: `WHO GHO register, ${pool[0].indicatorCode} (${pool[0].indicatorName}) by WHO region, ${max ? 'highest' : 'lowest'} first: ${list}. ${ok ? `${top.country} is the ${max ? 'highest' : 'lowest'}, as claimed.` : `The ${max ? 'highest' : 'lowest'} is ${top.country}, not ${REGION_NAMES[subject] ?? subject}.`} ${caveatFor(pool)}`,
+        sources: rs,
+      };
+    }
+  }
+
+  // A claim that names no place is about the global figure.
+  const { records, sources, regions } = await fetchWithFallback(p, { defaultRegions: ['GLOBAL'] });
+  const spatialNames = [...p.countries.map(countryLabel), ...regions.map((c) => REGION_NAMES[c] ?? c)];
+  const names = p.indicatorCodes.map((c) => INDICATORS[c]?.short ?? p.topic ?? c).join(' / ');
   const yearsText = p.years.length ? p.years.join(', ') : 'the most recent available year';
 
   if (!records.length) {
