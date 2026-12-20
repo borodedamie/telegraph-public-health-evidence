@@ -18,7 +18,14 @@ const freePort = () => new Promise((resolve) => {
 before(async () => {
   const [port, inspector] = [await freePort(), await freePort()];
   base = `http://127.0.0.1:${port}`;
-  proc = spawn('npx', ['wrangler', 'dev', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(inspector)], { cwd: new URL('..', import.meta.url).pathname });
+  // Run wrangler's bin directly in its own process group (not via npx) so `after`
+  // can kill wrangler AND its workerd child; a surviving child holds the test's
+  // pipes open and hangs the runner (it did on Linux CI).
+  const wrangler = new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url).pathname;
+  proc = spawn(process.execPath, [wrangler, 'dev', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(inspector)], {
+    cwd: new URL('..', import.meta.url).pathname,
+    detached: true,
+  });
   let log = '';
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`wrangler dev did not become ready:\n${log}`)), 90_000);
@@ -33,7 +40,13 @@ before(async () => {
   });
 }, { timeout: 120_000 });
 
-after(() => proc?.kill());
+after(() => {
+  if (!proc) return;
+  try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* already gone */ }
+  proc.stdout.destroy();
+  proc.stderr.destroy();
+  proc.unref();
+});
 
 const get = (path, init) => fetch(`${base}${path}`, init);
 
