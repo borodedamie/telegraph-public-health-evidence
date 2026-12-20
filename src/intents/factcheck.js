@@ -1,0 +1,133 @@
+// FACT_CHECK_GENERAL: judge a claim against the WHO GHO register record.
+// Absent data => Unverified, NEVER False. Right number with wrong
+// denominator/units/year framing => Misleading. Reasoning quotes the record.
+import { InputError } from '../http.js';
+import { parseQuery, countryLabel } from '../parse.js';
+import { fetchParsed } from './common.js';
+import { INDICATORS, REGION_NAMES, fmtNumber, unitSuffix, recordQuote } from '../sources/gho.js';
+
+const ROUND_TOL = 0.5; // values are reported rounded (e.g. integer percent)
+
+function framingMismatch(claimText, claimed, r) {
+  const rateFraming = /per 100|per capita|incidence rate|rate of|per million/i.test(claimText);
+  if (rateFraming && r.units === 'count') return 'the claim frames the number as a population rate, but the register holds a crude count of reported cases with no population denominator';
+  if (claimed.unitHint === 'percent' && r.units === 'count') return 'the claim gives a percentage, but the register holds a count, not a percentage';
+  if (claimed.unitHint === 'count' && r.units === 'percent') return 'the claim gives a case count, but the register holds a coverage percentage';
+  if (/mcv\s?1|first[- ]dose/i.test(claimText) && r.indicatorCode === 'MCV2') return 'the claim is about MCV1 (first dose), but the matching value belongs to MCV2 (second dose)';
+  if (/mcv\s?2|second[- ]dose/i.test(claimText) && r.indicatorCode === 'WHS8_110') return 'the claim is about MCV2 (second dose), but the matching value belongs to MCV1 (first dose)';
+  return null;
+}
+
+function evalOne(claimed, r, claimText) {
+  const actual = r.numericValue;
+  if (actual == null) return { tier: 'Unverified', note: 'the register record has no numeric value' };
+  const c = claimed.value;
+  let tier;
+  if (claimed.comparator === 'gt' || claimed.comparator === 'lt') {
+    const satisfied = claimed.comparator === 'gt' ? actual >= c - ROUND_TOL : actual <= c + ROUND_TOL;
+    if (satisfied) tier = 'True';
+    else {
+      const rel = Math.abs(actual - c) / Math.max(Math.abs(c), 1e-9);
+      tier = rel <= 0.05 ? 'Mostly True' : 'False';
+    }
+  } else {
+    const diff = Math.abs(c - actual);
+    const rel = diff / Math.max(Math.abs(actual), 1e-9);
+    if (diff <= ROUND_TOL) tier = 'True';
+    else if (rel <= 0.05) tier = 'Mostly True';
+    else if (rel <= 0.3) tier = 'Mostly False';
+    else tier = 'False';
+  }
+  const mismatch = framingMismatch(claimText, claimed, r);
+  if (mismatch && (tier === 'True' || tier === 'Mostly True')) tier = 'Misleading';
+  return { tier, mismatch, diff: Math.abs(c - actual), actual };
+}
+
+function combine(tiers) {
+  if (tiers.every((t) => t === 'True')) return 'True';
+  if (tiers.every((t) => t === 'True' || t === 'Mostly True')) return 'Mostly True';
+  if (tiers.some((t) => t === 'Misleading') && !tiers.some((t) => t === 'False' || t === 'Mostly False')) return 'Misleading';
+  if (tiers.every((t) => t === 'False')) return 'False';
+  if (tiers.every((t) => t === 'False' || t === 'Mostly False')) return 'Mostly False';
+  if (tiers.every((t) => t === 'Unverified')) return 'Unverified';
+  return 'Mixed';
+}
+
+function caveatFor(records) {
+  const parts = [];
+  if (records.some((r) => r.units === 'percent')) parts.push('coverage % is a WUENIC/WHO estimate whose denominator is the target population of surviving infants, not a headcount');
+  if (records.some((r) => r.units === 'count')) parts.push('reported-case counts are not incidence rates without a population denominator');
+  parts.push('GHO values are subject to revision');
+  return `Comparability note: ${parts.join('; ')}.`;
+}
+
+export async function factCheck(input) {
+  const claim = String(input?.claim ?? '').trim();
+  if (!claim) throw new InputError('claim is required');
+  if (claim.length > 600) throw new InputError('claim may be at most 600 characters');
+  const p = parseQuery(claim);
+
+  if (!p.indicatorCodes.length || (!p.countries.length && !p.regions.length)) {
+    return {
+      claim,
+      verdict: 'Unverified',
+      reasoning: 'The claim does not name a public-health indicator and country/WHO region that the WHO Global Health Observatory holds, so it cannot be checked against this register. Unverified means "not checkable here", not False.',
+      sources: [],
+    };
+  }
+
+  const { records, sources } = await fetchParsed(p);
+  const spatialNames = [...p.countries.map(countryLabel), ...p.regions.map((c) => REGION_NAMES[c] ?? c)];
+  const names = p.indicatorCodes.map((c) => INDICATORS[c]?.short ?? c).join(' / ');
+  const yearsText = p.years.length ? p.years.join(', ') : 'the most recent available year';
+
+  if (!records.length) {
+    return {
+      claim,
+      verdict: 'Unverified',
+      reasoning: `WHO GHO was queried live for ${names} in ${spatialNames.join(', ')} for ${yearsText} and holds no matching record. Absence of a register record is not evidence the claim is false; the verdict is Unverified, not False. Queried: ${sources.join(' ; ')}`,
+      sources,
+    };
+  }
+
+  const quoted = records.map(recordQuote).join(' | ');
+
+  if (!p.claimed) {
+    return {
+      claim,
+      verdict: 'Unverified',
+      reasoning: `The register records: ${quoted}. The claim states no numeric value or register status that this record can confirm or refute, so it is Unverified rather than True or False. ${caveatFor(records)}`,
+      sources,
+    };
+  }
+
+  // Restrict to the claimed year(s) when given.
+  let pool = records;
+  if (p.years.length) {
+    const inYears = records.filter((r) => p.years.includes(r.year));
+    if (!inYears.length) {
+      const held = [...new Set(records.map((r) => r.year))].sort((a, b) => a - b);
+      return {
+        claim,
+        verdict: 'Unverified',
+        reasoning: `WHO GHO holds no record for ${names} in ${spatialNames.join(', ')} for the claimed year(s) ${p.years.join(', ')} (it holds ${held.join(', ')}). A claim about a year the register does not cover is Unverified, never False. Register records for other years: ${quoted}.`,
+        sources,
+      };
+    }
+    pool = inYears;
+  }
+
+  const evals = pool.map((r) => ({ r, ...evalOne(p.claimed, r, claim) }));
+  const verdict = combine(evals.map((e) => e.tier));
+
+  const lines = evals.map(({ r, tier, mismatch, diff, actual }) => {
+    const base = `${r.country} ${r.year}: register ${fmtNumber(actual)}${unitSuffix(r.units)}, claim ${fmtNumber(p.claimed.value)} -> ${tier}`;
+    if (mismatch) return `${base}. Framing problem: ${mismatch}.`;
+    if (tier === 'Mostly True') return `${base} (directionally right but imprecise; difference ${fmtNumber(diff)}).`;
+    if (tier === 'False' || tier === 'Mostly False') return `${base} (the register contradicts the claimed value; difference ${fmtNumber(diff)}).`;
+    return base;
+  });
+
+  const reasoning = `WHO GHO register record: ${quoted}. ${lines.join(' ')} ${caveatFor(pool)}`;
+  return { claim, verdict, reasoning, sources };
+}

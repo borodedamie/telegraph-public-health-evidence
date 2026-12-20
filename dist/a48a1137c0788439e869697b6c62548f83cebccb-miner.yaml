@@ -1,0 +1,177 @@
+version: "1"
+kind: miner
+slug: publichealth-evidence
+protocol: generic
+name: Public Health Evidence (WHO GHO coverage & incidence, denominator/revision-aware)
+base_url: https://publichealth-evidence.<your-subdomain>.workers.dev
+description: >-
+  Grounded public-health evidence read live from the WHO Global Health
+  Observatory (GHO) OData API at request time, keyless and with no API key.
+  Compares published vaccination coverage (e.g. measles MCV1/MCV2, DTP3) and
+  disease incidence / reported-case counts (measles, polio, tuberculosis)
+  across countries, WHO regions and years. Every number is an actual fetched
+  GHO record returned with its units (percent, reported-case count, or rate
+  per 100 000), its as-of / last-revision date, uncertainty bounds when
+  present, the country/region, and explicit denominator and comparability
+  caveats (WUENIC coverage estimates vs administrative counts; coverage %
+  denominator is the target population of surviving infants; crude reported
+  counts are not incidence rates without a population denominator; values
+  are revised over time). When the register holds no matching record the
+  answer says so (not found / Unverified) and never invents a number or
+  returns a false negative; an unreadable API is an error (502), never "no
+  data". Public aggregate statistics only, for research and comparison — not
+  medical advice, no diagnosis, dosing or treatment guidance, and no personal
+  medical data. Does not cover clinical trials or drug labels.
+
+docs:
+  repository: https://github.com/<your-account>/telegraph-publichealth-evidence
+
+auth:
+  type: none
+
+rate_limit_per_sec: 2
+cache_ttl_sec: 1800
+circuit_threshold: 5
+circuit_cooldown_seconds: 30
+
+limitations:
+  - code: MAX_PARAM_SIZE
+    message: The question may be at most 1000 characters.
+    param: question
+    property: length
+    value_num: 1000
+    operator: lte
+  - code: MAX_PARAM_SIZE
+    message: The claim may be at most 600 characters.
+    param: claim
+    property: length
+    value_num: 600
+    operator: lte
+
+errors:
+  message_path: message
+  code_path: error
+
+endpoints:
+  - path: /research
+    external_path: /research
+    method: GET
+    intents: [RESEARCH_QUERY_GENERAL]
+    description: >-
+      RESEARCH_QUERY_GENERAL. Pass ?question= in plain words, e.g. "measles
+      vaccination coverage in Nigeria in 2022" or "reported measles cases in
+      Nigeria and Germany in 2022". Reads the disease/measure, the countries
+      (ISO3) or WHO regions, and the years from the question, resolves them to
+      GHO indicator codes, and queries the WHO GHO OData API live. Returns a
+      one-paragraph answer stating each country/year value with units, the
+      last-revision date, region and uncertainty bounds, plus an explicit
+      denominator/comparability caveat; the reproducible API query URLs in
+      sources; and the normalized records. HTTP 400 when no indicator or
+      country/region can be read, 502 when the GHO API cannot be read. When
+      resolvable but no record exists, answers "no GHO record found" (200),
+      never a fabricated number.
+    params:
+      query:
+        required:
+          - name: question
+            type: string
+            intents: [RESEARCH_QUERY_GENERAL]
+            description: The research question as asked, naming a disease/measure and optionally countries, WHO regions and years.
+  - path: /factcheck
+    external_path: /factcheck
+    method: GET
+    intents: [FACT_CHECK_GENERAL]
+    description: >-
+      FACT_CHECK_GENERAL for claims about published public-health statistics
+      (vaccination coverage percentages, reported-case counts, incidence
+      rates) for a country/region and year. Pass ?claim=. The claimed value is
+      compared to the live WHO GHO register record, which is quoted in
+      reasoning with its value, year, country, units and revision date.
+      Verdicts: True / Mostly True / Mixed / Misleading (right number, wrong
+      denominator/units/year framing) / Mostly False / False; a claim about an
+      indicator/country/year the register does not hold, or an unverifiable
+      framing, is Unverified — never False just because data is absent.
+    params:
+      query:
+        required:
+          - name: claim
+            type: string
+            intents: [FACT_CHECK_GENERAL]
+            description: The claim to check, as given.
+
+input_schema:
+  type: object
+  properties:
+    question:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      description: "/research: the research question in plain words."
+    claim:
+      type: string
+      maxLength: 600
+      description: "/factcheck: the claim to check."
+
+output_schema:
+  type: object
+  properties:
+    answer:
+      type: string
+      description: "/research: the one-paragraph grounded answer with values, units, revision dates and comparability caveats."
+    brief:
+      type: string
+      maxLength: 80
+      description: "/research: one line of at most 80 characters."
+    source_count:
+      type: integer
+      description: "/research: how many GHO query URLs are cited."
+    sources:
+      type: array
+      items: { type: string }
+      description: Reproducible WHO GHO API query URLs the answer is drawn from.
+    claim:
+      type: string
+      description: "/factcheck: the claim checked."
+    verdict:
+      type: string
+      enum: ["True", "Mostly True", "Mixed", "Misleading", "Mostly False", "False", "Unverified"]
+      description: "/factcheck: the verdict."
+    reasoning:
+      type: string
+      description: "/factcheck: the quoted GHO register record and which part of the claim it supports or contradicts."
+    error:
+      type: string
+    message:
+      type: string
+
+intent_mapping:
+  RESEARCH_QUERY_GENERAL:
+    endpoint: /research
+    input:
+      question:
+        from: question
+        how: The research question exactly as asked.
+    output:
+      answer: { path: answer }
+      source_count: { path: source_count }
+      sources: { path: sources }
+      brief: { path: brief }
+  FACT_CHECK_GENERAL:
+    endpoint: /factcheck
+    input:
+      claim:
+        from: claim
+        how: The claim exactly as given.
+    output:
+      claim: { path: claim }
+      verdict: { path: verdict }
+      reasoning: { path: reasoning }
+      sources: { path: sources }
+
+semantics:
+  signal_mapping:
+    label_field: brief
+    reason_field: answer
+  supported_intents:
+    - RESEARCH_QUERY_GENERAL
+    - FACT_CHECK_GENERAL

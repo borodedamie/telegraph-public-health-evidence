@@ -1,0 +1,10 @@
+name = "publichealth-evidence"
+main = "src/worker.js"
+compatibility_date = "2024-12-01"
+
+# Bundle the registered descriptor as a Text module so /miner.yaml serves the
+# exact file bytes (the register script checks served sha256 == local file).
+[[rules]]
+type = "Text"
+globs = ["**/*.yaml"]
+fallthrough = true

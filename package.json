@@ -1,0 +1,28 @@
+{
+  "name": "telegraph-publichealth-evidence",
+  "version": "1.0.0",
+  "description": "Grounded public-health evidence miner: WHO GHO vaccination coverage and disease incidence, denominator/revision-aware. Telegraph Season II Part 2, Mission 17.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js",
+    "test:live": "node scripts/test-live.js",
+    "validate": "node scripts/validate-yaml.js",
+    "register": "node scripts/register.js",
+    "register:prep": "PHASE=prep node scripts/register.js",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:dry": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "viem": "^2.21.0",
+    "yaml": "^2.5.0"
+  },
+  "devDependencies": {
+    "wrangler": "^3.90.0"
+  }
+}
