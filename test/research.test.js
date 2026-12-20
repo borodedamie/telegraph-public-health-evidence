@@ -63,3 +63,10 @@ test('unreadable GHO API => UpstreamError (502), not "no data"', async () => {
   installFetch(() => ({ status: 400, body: { error: { message: 'The query specified in the URI is not valid.' } } }));
   await assert.rejects(() => research({ question: 'measles vaccination coverage in Nigeria in 2022' }), UpstreamError);
 });
+test('a record with no published value is stated as such, never printed as "null"', async () => {
+  installFetch(ghoRouter((url) => (url.includes('/WHS8_110') ? { body: { value: [{ ...NGA_MCV1_2022, Value: null, NumericValue: null }] } } : null)));
+  const out = await research({ question: 'measles vaccination coverage in Nigeria in 2022' });
+  assert.doesNotMatch(out.answer, /null/);
+  assert.doesNotMatch(out.brief, /null/);
+  assert.match(out.answer, /no published value/);
+});

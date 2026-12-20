@@ -3,7 +3,7 @@ kind: miner
 slug: publichealth-evidence
 protocol: generic
 name: Public Health Evidence (WHO GHO coverage & incidence, denominator/revision-aware)
-base_url: https://publichealth-evidence.<your-subdomain>.workers.dev
+base_url: https://publichealth-evidence.clientservices-907.workers.dev
 description: >-
   Grounded public-health evidence read live from the WHO Global Health
   Observatory (GHO) OData API at request time, keyless and with no API key.
@@ -24,7 +24,7 @@ description: >-
   medical data. Does not cover clinical trials or drug labels.
 
 docs:
-  repository: https://github.com/<your-account>/telegraph-publichealth-evidence
+  repository: https://github.com/borodedamie/telegraph-public-health-evidence
 
 auth:
   type: none

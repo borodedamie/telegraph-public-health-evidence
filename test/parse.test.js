@@ -70,3 +70,43 @@ test('topic without country is not resolvable spatially', () => {
   assert.deepEqual(p.indicatorCodes, ['WHS8_110']);
   assert.deepEqual(p.countries, []);
 });
+// Realistic phrasings -> [indicator codes, countries, regions]. Each row guards a past or likely misparse.
+const TABLE = [
+  ['WHO reported measles vaccination coverage in Nigeria was 51% in 2022', ['WHS8_110'], ['NGA'], []],
+  ['measles cases reported in Nigeria in 2022', ['WHS3_62'], ['NGA'], []],
+  ['How many measles infections did Germany have in 2023?', ['WHS3_62'], ['DEU'], []],
+  ['measles outbreak in the DRC 2019', ['WHS3_62'], ['COD'], []],
+  ['tell us measles coverage in Kenya in 2021', ['WHS8_110'], ['KEN'], []],
+  ['measles cases in the Democratic Republic of the Congo in 2022', ['WHS3_62'], ['COD'], []],
+  ['measles cases in the Congo in 2022', ['WHS3_62'], ['COG'], []],
+  ['polio coverage in North Korea in 2020', ['poliov'], ['PRK'], []],
+  ['polio coverage in South Korea in 2020', ['poliov'], ['KOR'], []],
+  ['polio cases in Pakistan and Afghanistan 2021', ['WHS3_49'], ['PAK', 'AFG'], []],
+  ['DTP3 coverage in Niger in 2022', ['WHS4_100'], ['NER'], []],
+  ['DTP3 coverage in Nigeria and Niger', ['WHS4_100'], ['NGA', 'NER'], []],
+  ['pertussis vaccine coverage in Mali, Chad and Burkina Faso', ['WHS4_100'], ['MLI', 'TCD', 'BFA'], []],
+  ['TB incidence in Guinea-Bissau and Papua New Guinea', ['MDG_0000000020'], ['GNB', 'PNG'], []],
+  ['tuberculosis in Guinea 2022', ['MDG_0000000020'], ['GIN'], []],
+  ['measles cases in Dominican Republic and Dominica', ['WHS3_62'], ['DOM', 'DMA'], []],
+  ['measles coverage in Côte d’Ivoire 2022', ['WHS8_110'], ['CIV'], []],
+  ['measles coverage in Türkiye 2022', ['WHS8_110'], ['TUR'], []],
+  ['measles coverage in Viet Nam and the Lao PDR', ['WHS8_110'], ['VNM'], []],
+  ['measles coverage in Bolivia', ['WHS8_110'], ['BOL'], []],
+  ['measles coverage in the United States and the UK', ['WHS8_110'], ['USA', 'GBR'], []],
+  ['measles in South Africa and the Africa region', ['WHS8_110', 'WHS3_62'], ['ZAF'], ['AFR']],
+  ['measles cases in the Americas in 2022', ['WHS3_62'], [], ['AMR']],
+  ['immunization coverage in the Eastern Mediterranean region', ['WHS4_100'], [], ['EMR']],
+  ['MEASLES COVERAGE AND CASES IN NGA', ['WHS3_62'], ['NGA'], []],
+  ['measles cases per 100k in USA vs CAN', ['WHS3_62'], ['USA'], []],
+  ['TB rate per 100 000 in India 2023', ['MDG_0000000020'], ['IND'], []],
+  ['Covid deaths in Nigeria 2021', [], ['NGA'], []],
+  ['measles in Oman among women', ['WHS8_110', 'WHS3_62'], ['OMN'], []],
+];
+for (const [q, codes, countries, regions] of TABLE) {
+  test(`parse: ${q}`, () => {
+    const p = parseQuery(q);
+    assert.deepEqual(p.indicatorCodes, codes, 'indicator');
+    assert.deepEqual(p.countries, countries, 'countries');
+    assert.deepEqual(p.regions, regions, 'regions');
+  });
+}

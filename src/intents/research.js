@@ -11,6 +11,7 @@ function recordSentence(r) {
   const bounds = r.low != null && r.high != null ? ` (uncertainty bounds ${fmtNumber(r.low)}–${fmtNumber(r.high)})` : '';
   const rev = r.revisedAt ? ` (last revised ${String(r.revisedAt).slice(0, 10)})` : '';
   const region = r.region ? `, WHO ${r.region} Region` : '';
+  if (r.numericValue == null) return `${r.country} (${r.iso3}${region}): ${shortName(r)} in ${r.year} has a GHO record with no published value${rev}.`;
   return `${r.country} (${r.iso3}${region}): ${shortName(r)} in ${r.year} was ${fmtNumber(r.numericValue)}${unitSuffix(r.units)}${bounds}${rev}.`;
 }
 
@@ -50,8 +51,9 @@ export async function research(input) {
   if (records.length) {
     const sorted = [...records].sort((a, b) => String(a.country).localeCompare(String(b.country)) || (a.year ?? 0) - (b.year ?? 0));
     answer = `${sorted.map(recordSentence).join(' ')} ${caveats(sorted)}`;
-    const r = sorted[0];
-    brief = clip(`${r.iso3} ${r.year} ${shortName(r)}: ${fmtNumber(r.numericValue)}${r.units === 'percent' ? '%' : ''} (WHO GHO)`, 80);
+    const r = sorted.find((x) => x.numericValue != null) ?? sorted[0];
+    const v = r.numericValue == null ? 'no published value' : `${fmtNumber(r.numericValue)}${r.units === 'percent' ? '%' : ''}`;
+    brief = clip(`${r.iso3} ${r.year} ${shortName(r)}: ${v} (WHO GHO)`, 80);
   } else {
     answer = `No GHO record found for ${names} in ${spatialNames.join(', ')} for ${yearsText}. The WHO Global Health Observatory was queried live but holds no matching record; this is not evidence that the value is zero or that the event did not occur, and no number is invented.`;
     brief = clip(`No GHO record: ${names} — ${spatialNames.join(', ')} ${yearsText}`, 80);

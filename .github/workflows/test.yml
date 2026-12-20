@@ -1,0 +1,21 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test # unit + parser table + Worker booted under workerd
+      - run: node scripts/validate-yaml.js --offline
+      # Live WHO GHO calls against the Worker; GHO outages should not block merges.
+      - name: live checks (Worker)
+        continue-on-error: true
+        run: |
+          npx wrangler dev --port 8787 > wrangler.log 2>&1 &
+          for i in $(seq 1 60); do grep -q "Ready on" wrangler.log && break; sleep 1; done
+          BASE_URL=http://localhost:8787 npm run test:live

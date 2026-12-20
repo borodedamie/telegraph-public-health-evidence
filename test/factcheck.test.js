@@ -69,3 +69,21 @@ test('missing claim => InputError (400)', async () => {
 test('over-long claim => InputError (400)', async () => {
   await assert.rejects(() => factCheck({ claim: 'measles coverage in Nigeria was 51% in 2022. '.repeat(30) }), InputError);
 });
+// Regression: "reported" used to route a coverage claim to case counts, and the
+// percent-vs-count mismatch then scored a TRUE claim as False.
+test('True: "WHO reported ... coverage ... 51%" is checked against coverage, not cases', async () => {
+  const out = await factCheck({ claim: 'WHO reported measles vaccination coverage in Nigeria was 51% in 2022.' });
+  assert.equal(out.verdict, 'True');
+  assert.match(out.reasoning, /WHS8_110/);
+});
+
+test('a percent claim with no measure word is judged on the coverage record, not the case count', async () => {
+  const out = await factCheck({ claim: 'Measles in Nigeria: 51% in 2022.' });
+  assert.equal(out.verdict, 'True');
+});
+
+test('wrong number in a non-comparable unit is Unverified, never False', async () => {
+  const out = await factCheck({ claim: 'Nigeria had 500 measles cases per 100,000 population in 2022.' });
+  assert.equal(out.verdict, 'Unverified');
+  assert.match(out.reasoning, /Not comparable/);
+});

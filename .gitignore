@@ -1,0 +1,7 @@
+node_modules/
+.env
+runs/
+foundation/
+*.log
+.DS_Storedist/
+.wrangler/

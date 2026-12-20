@@ -16,7 +16,7 @@ const TOP = new Set(['version', 'kind', 'id', 'slug', 'protocol', 'name', 'descr
 const ENDPOINT = new Set(['path', 'external_path', 'method', 'description', 'intents', 'params', 'endpoint_base_url', 'content_type', 'multipart_fields', 'param_map']);
 const PLACEHOLDER = /YOUR-DEPLOYMENT|example\.com|your-org|publichealth-evidence\.onrender\.com/;
 
-const file = process.argv[2] ?? 'telegraph/miner.yaml';
+const file = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'telegraph/miner.yaml';
 const offline = process.argv.includes('--offline');
 const errors = [];
 const warns = [];

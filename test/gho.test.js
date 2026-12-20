@@ -78,3 +78,16 @@ test('fetchCatalogue returns the indicator list', async () => {
   const list = await fetchCatalogue('measles');
   assert.equal(list[0].IndicatorCode, 'WHS8_110');
 });
+test('non-JSON upstream body (CDN error page) => UpstreamError (502), not a 500', async () => {
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } });
+  await assert.rejects(() => fetchIndicator('WHS8_110', { countries: ['NGA'], years: [2022] }), UpstreamError);
+});
+
+test('latest skips a newer null-valued row in favour of the latest published value', async () => {
+  const nullRow = { ...NGA_MCV1_2022, Id: 9, TimeDim: 2024, Value: null, NumericValue: null };
+  installFetch((url) => (url.includes('/Indicator?') ? { body: { value: [] } } : { body: { value: [nullRow, NGA_MCV1_2022] } }));
+  const { records } = await fetchIndicator('WHS8_110', { countries: ['NGA'], latest: true });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].year, 2022);
+  assert.equal(records[0].numericValue, 51);
+});

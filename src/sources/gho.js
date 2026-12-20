@@ -7,10 +7,13 @@
 // An unreadable API is an UpstreamError (HTTP 502 upstream), never "no data".
 
 import { UpstreamError, request, cached, clip } from '../http.js';
+import { GHO_COUNTRIES } from './countries.js';
 
 export const GHO_BASE = 'https://ghoapi.azureedge.net/api/';
-const TTL_MS = Number(process.env.GHO_CACHE_TTL_MS ?? 1800_000); // ~1800 s
-const MIN_GAP_MS = Number(process.env.GHO_MIN_GAP_MS ?? 500); // ~2 req/s
+// globalThis.process: the Workers runtime has no `process`; tests set these via env.
+const env = globalThis.process?.env ?? {};
+const TTL_MS = Number(env.GHO_CACHE_TTL_MS ?? 1800_000); // ~1800 s
+const MIN_GAP_MS = Number(env.GHO_MIN_GAP_MS ?? 500); // ~2 req/s
 
 // Curated, live-verified indicator codes (names exactly as in the GHO catalogue).
 export const INDICATORS = {
@@ -64,39 +67,30 @@ export const INDICATORS = {
   },
 };
 
-// Country name -> ISO3 (GHO SpatialDim for COUNTRY records).
+// Country name -> ISO3 (GHO SpatialDim for COUNTRY records): every GHO country
+// title plus common aliases. No 'us' alias: it matches the pronoun ("tell us").
+const ALIASES = {
+  'uk': 'GBR', 'britain': 'GBR', 'great britain': 'GBR', 'england': 'GBR', 'united kingdom': 'GBR',
+  'united states': 'USA', 'usa': 'USA', 'america': 'USA',
+  'vietnam': 'VNM', 'turkey': 'TUR', 'russia': 'RUS', 'south korea': 'KOR', 'korea': 'KOR', 'north korea': 'PRK',
+  'dr congo': 'COD', 'drc': 'COD', 'cote d\'ivoire': 'CIV', 'ivory coast': 'CIV', 'tanzania': 'TZA', 'laos': 'LAO',
+  'czech republic': 'CZE', 'syria': 'SYR', 'moldova': 'MDA', 'brunei': 'BRN', 'cape verde': 'CPV', 'swaziland': 'SWZ',
+  'east timor': 'TLS', 'macedonia': 'MKD', 'hong kong': 'HKG', 'macao': 'MAC', 'macau': 'MAC', 'palestine': 'PSE',
+  'the gambia': 'GMB', 'burma': 'MMR', 'holland': 'NLD',
+};
 export const COUNTRIES = {
-  'nigeria': 'NGA', 'germany': 'DEU', 'united kingdom': 'GBR', 'uk': 'GBR', 'britain': 'GBR', 'great britain': 'GBR', 'england': 'GBR',
-  'united states': 'USA', 'usa': 'USA', 'us': 'USA', 'united states of america': 'USA', 'america': 'USA',
-  'india': 'IND', 'brazil': 'BRA', 'france': 'FRA', 'china': 'CHN', 'japan': 'JPN', 'canada': 'CAN', 'mexico': 'MEX',
-  'south africa': 'ZAF', 'kenya': 'KEN', 'ghana': 'GHA', 'ethiopia': 'ETH', 'egypt': 'EGY', 'indonesia': 'IDN',
-  'pakistan': 'PAK', 'bangladesh': 'BGD', 'vietnam': 'VNM', 'viet nam': 'VNM', 'philippines': 'PHL', 'turkey': 'TUR', 'türkiye': 'TUR',
-  'italy': 'ITA', 'spain': 'ESP', 'poland': 'POL', 'ukraine': 'UKR', 'russia': 'RUS', 'russian federation': 'RUS',
-  'australia': 'AUS', 'argentina': 'ARG', 'colombia': 'COL', 'peru': 'PER', 'chile': 'CHL', 'saudi arabia': 'SAU',
-  'iran': 'IRN', 'iraq': 'IRQ', 'afghanistan': 'AFG', 'nepal': 'NPL', 'thailand': 'THA', 'malaysia': 'MYS',
-  'south korea': 'KOR', 'korea': 'KOR', 'north korea': 'PRK', 'netherlands': 'NLD', 'belgium': 'BEL', 'sweden': 'SWE',
-  'norway': 'NOR', 'denmark': 'DNK', 'finland': 'FIN', 'switzerland': 'CHE', 'austria': 'AUT', 'portugal': 'PRT',
-  'greece': 'GRC', 'romania': 'ROU', 'uganda': 'UGA', 'tanzania': 'TZA', 'democratic republic of the congo': 'COD',
-  'dr congo': 'COD', 'drc': 'COD', 'congo': 'COG', 'cameroon': 'CMR', 'senegal': 'SEN', "cote d'ivoire": 'CIV',
-  'ivory coast': 'CIV', 'morocco': 'MAR', 'algeria': 'DZA', 'sudan': 'SDN', 'angola': 'AGO', 'mozambique': 'MOZ',
-  'zambia': 'ZMB', 'zimbabwe': 'ZWE', 'rwanda': 'RWA', 'new zealand': 'NZL', 'israel': 'ISR', 'singapore': 'SGP',
-  'ireland': 'IRL', 'cuba': 'CUB', 'venezuela': 'VEN', 'ecuador': 'ECU', 'bolivia': 'BOL', 'paraguay': 'PRY',
-  'uruguay': 'URY', 'guatemala': 'GTM', 'honduras': 'HND', 'haiti': 'HTI', 'dominican republic': 'DOM', 'jamaica': 'JAM',
-  'myanmar': 'MMR', 'cambodia': 'KHM', 'laos': 'LAO', 'sri lanka': 'LKA', 'kazakhstan': 'KAZ', 'uzbekistan': 'UZB',
-  'hungary': 'HUN', 'czechia': 'CZE', 'czech republic': 'CZE', 'serbia': 'SRB', 'croatia': 'HRV', 'bulgaria': 'BGR',
+  ...Object.fromEntries(Object.entries(GHO_COUNTRIES).map(([iso3, title]) => [title.toLowerCase(), iso3])),
+  ...ALIASES,
 };
 
-export const ISO3_TO_COUNTRY = Object.entries(COUNTRIES).reduce((acc, [name, iso3]) => {
-  if (!acc[iso3] || name.length > acc[iso3].length) acc[iso3] = name;
-  return acc;
-}, {});
-// Prefer canonical display names for a few codes.
-Object.assign(ISO3_TO_COUNTRY, {
+// ISO3 -> display name: GHO title, with short common names for long official titles.
+export const ISO3_TO_COUNTRY = {
+  ...GHO_COUNTRIES,
   USA: 'United States', GBR: 'United Kingdom', RUS: 'Russia', KOR: 'South Korea', PRK: 'North Korea',
-  COD: 'Democratic Republic of the Congo', COG: 'Congo', CIV: "Cote d'Ivoire", VNM: 'Vietnam', TUR: 'Turkey',
-  IRN: 'Iran', LAO: 'Laos', VEN: 'Venezuela', BOL: 'Bolivia', MMR: 'Myanmar', TZA: 'Tanzania',
-});
-export const displayName = (name) => name.replace(/\b\w/g, (c) => c.toUpperCase());
+  VNM: 'Vietnam', TUR: 'Turkey', LAO: 'Laos', TZA: 'Tanzania', SYR: 'Syria', MDA: 'Moldova', HKG: 'Hong Kong',
+  MAC: 'Macao', PSE: 'occupied Palestinian territory',
+};
+export const ISO3_CODES = new Set(Object.keys(GHO_COUNTRIES));
 
 // WHO region name -> GHO region code (SpatialDim for REGION records).
 export const REGIONS = {
@@ -132,7 +126,8 @@ function ghoJson(url) {
   return cached(url, TTL_MS, async () => {
     await gate();
     const res = await request('WHO GHO', url, { allow400: true });
-    return res.json();
+    // A CDN error page instead of JSON means the register could not be read (502), not a bug (500).
+    try { return await res.json(); } catch { throw new UpstreamError('WHO GHO', `non-JSON response (HTTP ${res.status})`); }
   });
 }
 
@@ -193,7 +188,7 @@ export function normalizeRecord(raw, code, meta, sourceUrl) {
   return {
     indicatorCode: code,
     indicatorName: meta.name,
-    country: isRegion ? (REGION_NAMES[spatial] ?? spatial) : (ISO3_TO_COUNTRY[spatial] ? displayName(ISO3_TO_COUNTRY[spatial]) : spatial),
+    country: isRegion ? (REGION_NAMES[spatial] ?? spatial) : (ISO3_TO_COUNTRY[spatial] ?? spatial),
     iso3: spatial,
     spatialType: raw.SpatialDimType ?? null,
     region: raw.ParentLocation ?? null,
@@ -216,7 +211,10 @@ function keepLatest(records) {
   for (const r of records) {
     const key = `${r.iso3}|${r.dim1 ?? ''}`;
     const cur = best.get(key);
-    if (!cur || (r.year ?? -Infinity) > (cur.year ?? -Infinity)) best.set(key, r);
+    // "Latest" means the latest year with a published value; GHO also holds null-valued rows.
+    const better = !cur || (r.numericValue != null) > (cur.numericValue != null)
+      || ((r.numericValue != null) === (cur.numericValue != null) && (r.year ?? -Infinity) > (cur.year ?? -Infinity));
+    if (better) best.set(key, r);
   }
   return [...best.values()];
 }

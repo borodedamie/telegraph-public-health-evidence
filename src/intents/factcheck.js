@@ -39,7 +39,9 @@ function evalOne(claimed, r, claimText) {
     else tier = 'False';
   }
   const mismatch = framingMismatch(claimText, claimed, r);
-  if (mismatch && (tier === 'True' || tier === 'Mostly True')) tier = 'Misleading';
+  // Right number, wrong framing -> Misleading. Different number in a different unit
+  // (e.g. a percent vs a case count) is not comparable, so it is never False.
+  if (mismatch) tier = tier === 'True' || tier === 'Mostly True' ? 'Misleading' : 'Unverified';
   return { tier, mismatch, diff: Math.abs(c - actual), actual };
 }
 
@@ -116,12 +118,16 @@ export async function factCheck(input) {
     }
     pool = inYears;
   }
+  // A "51%" claim is judged against the coverage record, not a case count fetched alongside it.
+  const sameUnits = pool.filter((r) => r.units === p.claimed.unitHint);
+  if (p.claimed.unitHint && sameUnits.length) pool = sameUnits;
 
   const evals = pool.map((r) => ({ r, ...evalOne(p.claimed, r, claim) }));
   const verdict = combine(evals.map((e) => e.tier));
 
   const lines = evals.map(({ r, tier, mismatch, diff, actual }) => {
     const base = `${r.country} ${r.year}: register ${fmtNumber(actual)}${unitSuffix(r.units)}, claim ${fmtNumber(p.claimed.value)} -> ${tier}`;
+    if (mismatch && tier === 'Unverified') return `${base}. Not comparable: ${mismatch}, so this record can neither confirm nor refute the claim.`;
     if (mismatch) return `${base}. Framing problem: ${mismatch}.`;
     if (tier === 'Mostly True') return `${base} (directionally right but imprecise; difference ${fmtNumber(diff)}).`;
     if (tier === 'False' || tier === 'Mostly False') return `${base} (the register contradicts the claimed value; difference ${fmtNumber(diff)}).`;
