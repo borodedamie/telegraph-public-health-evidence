@@ -1,10 +1,18 @@
-// FACT_CHECK_GENERAL: judge a claim against the WHO GHO register record.
-// Absent data => Unverified, NEVER False. Right number with wrong
-// denominator/units/year framing => Misleading. Reasoning quotes the record.
+// FACT_CHECK_GENERAL:
+//  - a public-health statistic claim (a curated GHO indicator topic AND a country/WHO region) is
+//    judged against the live WHO GHO register record. Absent data => Unverified, NEVER False. Right
+//    number with wrong denominator/units/year framing => Misleading. Reasoning quotes the record.
+//  - any other claim is judged on English Wikipedia (common-misconception lists + article text) by
+//    generalCheck, quoting the sentence each verdict rests on. Unsettled => Unverified, never guessed.
+// Deterministic and LLM-free; keyless public sources only (WHO GHO + English Wikipedia).
 import { InputError } from '../http.js';
 import { parseQuery, countryLabel } from '../parse.js';
 import { fetchWithFallback, resolveIndicators, OUT_OF_SCOPE, ALL_REGIONS } from './common.js';
 import { INDICATORS, REGION_NAMES, fmtNumber, unitSuffix, recordQuote } from '../sources/gho.js';
+import { generalCheck } from './general.js';
+
+// Words that make a claim a population health statistic (with a place or a number).
+const HEALTH_STAT = /\b(incidence|prevalence|mortality|death rate|deaths?|coverage|vaccinat\w*|immuni[sz]\w*|life expectancy|cases|malaria|hiv|aids|tuberculosis|tb|hepatitis|stunting|wasting|obesity|anaemia|anemia|suicide|per (?:1,?000|100,? ?000)\b)/i;
 
 const ROUND_TOL = 0.5; // values are reported rounded (e.g. integer percent)
 
@@ -67,17 +75,26 @@ export async function factCheck(input) {
   const claim = String(input?.claim ?? '').trim();
   if (!claim) throw new InputError('claim is required');
   if (claim.length > 600) throw new InputError('claim may be at most 600 characters');
+  const unverified = (reasoning, sources = []) => ({ claim, verdict: 'Unverified', brief: 'Unverified', answer: `Unverified. ${reasoning}`, reasoning, sources });
   const p = parseQuery(claim);
 
-  if (!OUT_OF_SCOPE.test(claim)) await resolveIndicators(p);
-  if (OUT_OF_SCOPE.test(claim) || !p.indicatorCodes.length) {
-    return {
-      claim,
-      verdict: 'Unverified',
-      reasoning: 'The claim does not name a public-health statistic that the WHO Global Health Observatory holds (its indicator catalogue was searched live), so it cannot be checked against this register. Unverified means "not checkable here", not False.',
-      sources: [],
-    };
+  // Gate: the WHO GHO path is only for a genuine public-health statistic claim — a curated
+  // public-health indicator topic (measles/vaccination/coverage/MCV1/MCV2/DTP3/polio/TB/incidence ...)
+  // AND a country or WHO region. Anything else (a general claim, or a topic naming no place) goes to
+  // the Wikipedia judge, so a stray word ("capital", "France") can never match a GHO indicator.
+  const outOfScope = OUT_OF_SCOPE.test(claim);
+  // Catalogue topics (malaria, HIV, life expectancy...) count too when the claim reads as a health
+  // statistic; "Paris is the capital of France" names a place but no health measure, so it stays out.
+  const healthStat = p.indicatorCodes.length > 0 || HEALTH_STAT.test(claim);
+  const publicHealth = !outOfScope && healthStat && (p.countries.length > 0 || p.regions.length > 0 || p.claimed != null);
+  if (outOfScope) {
+    return unverified('The claim is outside this register\'s remit (clinical trials, drug labels, dosing, side-effects or vaccine efficacy), so it is not checked against WHO GHO. Unverified means "not checkable here", not False.');
   }
+  if (!publicHealth) return generalCheck(claim, unverified);
+
+  await resolveIndicators(p);
+  // No GHO indicator after all: let the Wikipedia judge try rather than answering a bare Unverified.
+  if (!p.indicatorCodes.length) return generalCheck(claim, unverified);
 
   // "X region has the lowest/highest ... of any region": a ranking claim, judged across every WHO region.
   const superlative = claim.match(/\b(highest|lowest|most|least|best|worst)\b/i)?.[1].toLowerCase();

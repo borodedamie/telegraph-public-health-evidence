@@ -92,7 +92,9 @@ for (const c of CASES) {
   } catch (err) {
     body = { error: err.message };
   }
-  const ok = c.status ? status === c.status : status === 200 && c.check(body);
+  // A malformed/unexpected body (e.g. an HTML page from the wrong server) must report FAIL, not crash.
+  let ok = false;
+  try { ok = c.status ? status === c.status : status === 200 && c.check(body); } catch { ok = false; }
   if (ok) pass++;
   const summary = body.brief ?? body.verdict ?? body.error ?? '';
   console.log(`${ok ? 'PASS' : 'FAIL'} ${status} ${String(Date.now() - t0).padStart(5)}ms ${c.name}\n     -> ${summary}`);

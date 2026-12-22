@@ -180,7 +180,10 @@ export async function searchIndicators(terms, words) {
   const scored = [...seen.values()]
     // Prison-population series only when the question is about prisons.
     // At least half the topic words must appear: one stray word ("life") is not a match.
+    // The primary (most distinctive) topic term must appear in the indicator name, so a stray
+    // claim word ("capital", "France") can never be the sole reason an indicator matches.
     .filter((r) => !NON_STAT.test(r.IndicatorName) && terms.filter((t) => has(r.IndicatorName, t)).length * 2 >= terms.length
+      && (!terms.length || has(r.IndicatorName, terms[0]))
       && (words.includes('prison') || !/prison/i.test(r.IndicatorName)))
     .map((r) => ({
       code: r.IndicatorCode,
