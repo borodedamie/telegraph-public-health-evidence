@@ -7,9 +7,13 @@ base_url: https://publichealth-evidence.clientservices-907.workers.dev
 description: >-
   Grounded public-health evidence read live from the WHO Global Health
   Observatory (GHO) OData API at request time, keyless and with no API key.
-  Compares published vaccination coverage (e.g. measles MCV1/MCV2, DTP3) and
-  disease incidence / reported-case counts (measles, polio, tuberculosis)
-  across countries, WHO regions and years. Every number is an actual fetched
+  Compares published vaccination coverage (e.g. measles MCV1/MCV2, DTP3,
+  polio, HPV, hepatitis B) and disease incidence / reported-case counts
+  (measles, polio, tuberculosis, malaria) across countries, WHO regions, the
+  global aggregate and years; other GHO statistics (mortality, life
+  expectancy, HIV prevalence, nutrition, water) are resolved through the live
+  GHO indicator catalogue. A question that names no place is answered with
+  the global figure and every WHO region. Every number is an actual fetched
   GHO record returned with its units (percent, reported-case count, or rate
   per 100 000), its as-of / last-revision date, uncertainty bounds when
   present, the country/region, and explicit denominator and comparability
@@ -19,9 +23,17 @@ description: >-
   are revised over time). When the register holds no matching record the
   answer says so (not found / Unverified) and never invents a number or
   returns a false negative; an unreadable API is an error (502), never "no
-  data". Public aggregate statistics only, for research and comparison — not
-  medical advice, no diagnosis, dosing or treatment guidance, and no personal
-  medical data. Does not cover clinical trials or drug labels.
+  data". Fact checks (/factcheck) cover both (a) public-health statistics
+  claims grounded in the live WHO GHO register and (b) general claims
+  (history, science, geography, people, technology) judged against English
+  Wikipedia's lists of common misconceptions and article text, quoting the
+  sentence each verdict rests on; an absent or unsettled claim is Unverified,
+  never fabricated, and Wikipedia is a tertiary source. An unreadable
+  Wikipedia is reported as Unverified saying the source could not be read,
+  never a verdict drawn from a missing source. Public aggregate statistics
+  only, for research and comparison — not medical advice, no diagnosis,
+  dosing or treatment guidance, and no personal medical data. Does not cover
+  clinical trials or drug labels.
 
 docs:
   repository: https://github.com/borodedamie/telegraph-public-health-evidence
@@ -47,6 +59,8 @@ limitations:
     property: length
     value_num: 600
     operator: lte
+  - code: TERTIARY_SOURCE
+    message: General (non public-health) claims are judged against English Wikipedia, a tertiary source; each verdict quotes the sentence it rests on, and an absent or unsettled claim is Unverified, never fabricated.
 
 errors:
   message_path: message
@@ -61,15 +75,18 @@ endpoints:
       RESEARCH_QUERY_GENERAL. Pass ?question= in plain words, e.g. "measles
       vaccination coverage in Nigeria in 2022" or "reported measles cases in
       Nigeria and Germany in 2022". Reads the disease/measure, the countries
-      (ISO3) or WHO regions, and the years from the question, resolves them to
-      GHO indicator codes, and queries the WHO GHO OData API live. Returns a
-      one-paragraph answer stating each country/year value with units, the
-      last-revision date, region and uncertainty bounds, plus an explicit
-      denominator/comparability caveat; the reproducible API query URLs in
-      sources; and the normalized records. HTTP 400 when no indicator or
-      country/region can be read, 502 when the GHO API cannot be read. When
-      resolvable but no record exists, answers "no GHO record found" (200),
-      never a fabricated number.
+      (ISO3), WHO regions or "global", and the years from the question,
+      resolves them to GHO indicator codes (curated codes first, else the live
+      GHO indicator catalogue), and queries the WHO GHO OData API live. With no
+      place named it answers for the global aggregate and every WHO region,
+      and names the highest/lowest when asked. Returns a one-paragraph answer
+      stating each place/year value with units, the last-revision date, region
+      and uncertainty bounds, plus an explicit denominator/comparability
+      caveat; the reproducible API query URLs in sources; and the normalized
+      records. Every non-empty question gets a 200 answer: when GHO holds no
+      matching statistic or record the answer says so and never fabricates a
+      number. HTTP 400 only for an empty or over-long question, 502 when the
+      GHO API cannot be read.
     params:
       query:
         required:
@@ -82,15 +99,23 @@ endpoints:
     method: GET
     intents: [FACT_CHECK_GENERAL]
     description: >-
-      FACT_CHECK_GENERAL for claims about published public-health statistics
-      (vaccination coverage percentages, reported-case counts, incidence
-      rates) for a country/region and year. Pass ?claim=. The claimed value is
-      compared to the live WHO GHO register record, which is quoted in
-      reasoning with its value, year, country, units and revision date.
-      Verdicts: True / Mostly True / Mixed / Misleading (right number, wrong
-      denominator/units/year framing) / Mostly False / False; a claim about an
-      indicator/country/year the register does not hold, or an unverifiable
-      framing, is Unverified — never False just because data is absent.
+      FACT_CHECK_GENERAL for any factual claim. Pass ?claim= with the claim as
+      given. Two grounded paths, both deterministic and LLM-free: (a) a
+      public-health statistics claim (vaccination coverage percentages,
+      reported-case counts, incidence rates) naming a country/WHO region and
+      year is compared to the live WHO GHO register record, which is quoted in
+      reasoning with its value, year, country, units and revision date;
+      (b) any other general claim (history, science, geography, people,
+      technology) is judged against English Wikipedia — its lists of common
+      misconceptions and the article text — and reasoning quotes the sentence
+      the verdict rests on. Verdicts: True / Mostly True / Mixed / Misleading
+      (right number, wrong denominator/units/year framing) / Mostly False /
+      False; a claim the register does not hold, an unverifiable framing, or a
+      claim Wikipedia cannot settle is Unverified — never False just because
+      data is absent, and never fabricated. Wikipedia is a tertiary source; an
+      unreadable Wikipedia is Unverified saying the source could not be read.
+      HTTP 400 only for an empty or over-long claim, 502 when the GHO API
+      cannot be read for a public-health claim.
     params:
       query:
         required:
@@ -128,7 +153,7 @@ output_schema:
     sources:
       type: array
       items: { type: string }
-      description: Reproducible WHO GHO API query URLs the answer is drawn from.
+      description: Reproducible source URLs the answer is drawn from — WHO GHO API query URLs for public-health claims, English Wikipedia article/list URLs for general claims.
     claim:
       type: string
       description: "/factcheck: the claim checked."
@@ -138,7 +163,7 @@ output_schema:
       description: "/factcheck: the verdict."
     reasoning:
       type: string
-      description: "/factcheck: the quoted GHO register record and which part of the claim it supports or contradicts."
+      description: "/factcheck: the quoted GHO register record (public-health claims) or the quoted English Wikipedia sentence (general claims), and which part of the claim it supports or contradicts."
     error:
       type: string
     message:

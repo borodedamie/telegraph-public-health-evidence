@@ -29,12 +29,6 @@ export const INDICATORS = {
     units: 'percent',
     kind: 'coverage',
   },
-  mslv: {
-    name: 'Measles immunization coverage among one-year-olds (%)',
-    short: 'measles immunization coverage (one-year-olds)',
-    units: 'percent',
-    kind: 'coverage',
-  },
   WHS3_62: {
     name: 'Measles - number of reported cases',
     short: 'measles reported cases',
@@ -53,9 +47,10 @@ export const INDICATORS = {
     units: 'count',
     kind: 'cases',
   },
-  poliov: {
-    name: 'Polio immunization coverage among one-year-olds (%)',
-    short: 'polio vaccination coverage',
+  // poliov / mslv hold no data in GHO any more; IPVc is the live WUENIC polio coverage series.
+  WHS4_544: {
+    name: 'Polio vaccine: inactivated second or third-dose polio vaccine (IPVc) immunization coverage by the locally recommended age (%) (WUENIC)',
+    short: 'polio (IPVc) vaccination coverage',
     units: 'percent',
     kind: 'coverage',
   },
@@ -100,14 +95,18 @@ export const REGIONS = {
   'europe': 'EUR', 'european region': 'EUR',
   'eastern mediterranean': 'EMR', 'east mediterranean': 'EMR',
   'western pacific': 'WPR', 'west pacific': 'WPR',
+  'global': 'GLOBAL', 'globally': 'GLOBAL', 'world': 'GLOBAL', 'worldwide': 'GLOBAL',
 };
-export const REGION_NAMES = { AFR: 'Africa', AMR: 'Americas', SEAR: 'South-East Asia', EUR: 'Europe', EMR: 'Eastern Mediterranean', WPR: 'Western Pacific' };
+export const REGION_NAMES = { GLOBAL: 'Global', AFR: 'Africa', AMR: 'Americas', SEAR: 'South-East Asia', EUR: 'Europe', EMR: 'Eastern Mediterranean', WPR: 'Western Pacific' };
 
 export function deriveUnits(indicatorName) {
   const n = String(indicatorName ?? '');
-  if (/\(%\)/.test(n) || /percent/i.test(n)) return 'percent';
+  if (/\(%/.test(n) || /percent/i.test(n)) return 'percent'; // "(%)" and "(% height-for-age ...)"
   if (/number of reported cases/i.test(n)) return 'count';
   if (/per 100[  ,]?000/i.test(n)) return 'rate per 100 000 population per year';
+  const per = n.match(/\((per [^)]+)\)/i);
+  if (per) return `rate ${per[1]}`;
+  if (/\(years\)/i.test(n)) return 'years';
   if (/incidence/i.test(n) && /number/i.test(n)) return 'count';
   if (/rate/i.test(n)) return 'rate';
   return 'value';
@@ -154,12 +153,48 @@ async function queryWithFallback(code, filter, extra) {
   return { body, url };
 }
 
-/** Live Indicator catalogue lookup by free text (e.g. 'measles'). */
-export async function fetchCatalogue(term, top = 25) {
-  const url = `${GHO_BASE}Indicator?$filter=${encodeURIComponent(`contains(IndicatorName,'${String(term).replace(/'/g, "''")}')`)}&$top=${top}`;
+/** Live Indicator catalogue lookup by free text (e.g. 'measles'), case-insensitive. */
+export async function fetchCatalogue(term, top = 60) {
+  const url = `${GHO_BASE}Indicator?$filter=${encodeURIComponent(`contains(tolower(IndicatorName),'${String(term).toLowerCase().replace(/'/g, "''")}')`)}&$top=${top}`;
   const body = await ghoJson(url);
   if (body?.error) throw new UpstreamError('WHO GHO', body.error.message);
   return body.value ?? [];
+}
+
+// Catalogue entries that hold no comparable statistic (or are retired).
+const NON_STAT = /archived|existence of|polic(y|ies)|guideline|legislation|voltron|programme|strategy|plan\b/i;
+const MEASURE_WORDS = ['coverage', 'incidence', 'prevalence', 'mortality', 'deaths', 'cases', 'rate', 'number', 'expectancy'];
+
+/**
+ * Resolve free-text topic words to the best GHO indicator via the live catalogue.
+ * terms: distinctive words to search (most specific first); words: all content words
+ * of the question, used to score whole-word matches in IndicatorName.
+ * ponytail: word-overlap scoring, upgrade to embeddings if picks prove poor.
+ */
+export async function searchIndicators(terms, words) {
+  const seen = new Map();
+  for (const term of terms.slice(0, 2)) {
+    for (const row of await fetchCatalogue(term)) seen.set(row.IndicatorCode, row);
+  }
+  const has = (name, w) => new RegExp(`\\b${w.replace(/s$/, '')}s?\\b`, 'i').test(name);
+  const scored = [...seen.values()]
+    // Prison-population series only when the question is about prisons.
+    // At least half the topic words must appear: one stray word ("life") is not a match.
+    // The primary (most distinctive) topic term must appear in the indicator name, so a stray
+    // claim word ("capital", "France") can never be the sole reason an indicator matches.
+    .filter((r) => !NON_STAT.test(r.IndicatorName) && terms.filter((t) => has(r.IndicatorName, t)).length * 2 >= terms.length
+      && (!terms.length || has(r.IndicatorName, terms[0]))
+      && (words.includes('prison') || !/prison/i.test(r.IndicatorName)))
+    .map((r) => ({
+      code: r.IndicatorCode,
+      name: r.IndicatorName,
+      score: words.filter((w) => has(r.IndicatorName, w)).length + (MEASURE_WORDS.some((m) => words.includes(m) && has(r.IndicatorName, m)) ? 1 : 0),
+    }))
+    .sort((a, b) => b.score - a.score || a.name.length - b.name.length);
+  const best = scored.slice(0, 3); // best first; the rest are fallbacks when it holds no data
+  // Prime indicatorMeta so the data fetch doesn't look the name up again.
+  for (const h of best) cached(`meta:${h.code}`, TTL_MS, () => seen.get(h.code));
+  return best;
 }
 
 async function lookupIndicator(code) {
@@ -177,7 +212,7 @@ async function indicatorMeta(code) {
 
 export function normalizeRecord(raw, code, meta, sourceUrl) {
   const spatial = raw.SpatialDim ?? raw.SpatialDimValueCode ?? null;
-  const isRegion = (raw.SpatialDimType ?? '') === 'REGION';
+  const isRegion = ['REGION', 'GLOBAL'].includes(raw.SpatialDimType ?? '');
   const yearRaw = raw.TimeDim ?? raw.TimeDimValueCode ?? raw.TimeDimensionValue ?? null;
   const year = yearRaw == null ? null : Number(yearRaw);
   let numericValue = typeof raw.NumericValue === 'number' ? raw.NumericValue : null;
@@ -235,16 +270,20 @@ export async function fetchIndicator(code, { countries = [], regions = [], years
   const extra = latest && !years.length ? `&$orderby=${encodeURIComponent('TimeDim desc')}&$top=${top}` : '';
   const { body, url } = await queryWithFallback(code, filter, extra);
   let records = (body.value ?? []).map((r) => normalizeRecord(r, code, meta, url));
+  // Disaggregated indicators (sex, age...): keep the both-sexes / total rows when present.
+  const total = records.filter((r) => r.dim1 == null || /BTSX|TOTAL|_ALL$/i.test(r.dim1));
+  if (total.length) records = total;
   if (latest && !years.length) records = keepLatest(records);
   return { records, url, indicatorName: meta.name, units: meta.units, short: meta.short ?? meta.name };
 }
 
 export const fmtNumber = (n) => {
   if (n == null || !Number.isFinite(n)) return String(n);
-  return Number.isInteger(n) ? n.toLocaleString('en-US') : String(Number(n.toFixed(4)));
+  if (Number.isInteger(n) || Math.abs(n) >= 1000) return Math.round(n).toLocaleString('en-US');
+  return String(Number(n.toPrecision(4))); // 633.6187 -> 633.6, 0.051234 -> 0.05123
 };
 
-export const unitSuffix = (units) => (units === 'percent' ? '%' : units === 'count' ? ' reported cases' : units.startsWith('rate') ? ` (${units})` : '');
+export const unitSuffix = (units) => (units === 'percent' ? '%' : units === 'count' ? ' reported cases' : units === 'years' ? ' years' : units.startsWith('rate') ? ` (${units})` : '');
 
 export const recordQuote = (r) =>
   `${r.indicatorCode} (${r.indicatorName}): ${r.country} (${r.iso3}), ${r.year} = ${fmtNumber(r.numericValue)}${unitSuffix(r.units)}` +

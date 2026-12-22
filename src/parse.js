@@ -8,7 +8,7 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Order matters: more specific patterns first.
 const TOPIC_RULES = [
   {
-    re: /measles/i,
+    re: /measles|\bmcv\s?[12]\b/i,
     sub: [
       { re: /(second[- ]dose|mcv\s?2)/i, codes: ['MCV2'], topic: 'measles MCV2 vaccination coverage' },
       { re: /(cases|incidence|infections|outbreak)/i, codes: ['WHS3_62'], topic: 'measles reported cases' },
@@ -22,13 +22,21 @@ const TOPIC_RULES = [
   {
     re: /polio/i,
     sub: [
-      { re: /(vaccin|immuniz|coverage)/i, codes: ['poliov'], topic: 'polio vaccination coverage' },
+      { re: /(vaccin|immuniz|coverage)/i, codes: ['WHS4_544'], topic: 'polio (IPVc) vaccination coverage' },
       { re: /[\s\S]*/, codes: ['WHS3_49'], topic: 'polio reported cases' },
     ],
   },
-  { re: /(tuberculosis|\btb\b)/i, codes: ['MDG_0000000020'], topic: 'tuberculosis incidence' },
+  {
+    re: /(tuberculosis|\btb\b)/i,
+    sub: [
+      // Deaths: the count and the rate per 100 000 (HIV-negative, WHO's headline split).
+      { re: /\b(deaths?|die|dies|died|dying|mortality)\b/i, codes: ['TB_e_mort_exc_tbhiv_num', 'MDG_0000000017'], topic: 'tuberculosis deaths' },
+      { re: /[\s\S]*/, codes: ['MDG_0000000020'], topic: 'tuberculosis incidence' },
+    ],
+  },
   // Bare "vaccination/immunization coverage" with no disease: DTP3, the standard tracer.
-  { re: /(vaccin|immuniz)\w*\s+(coverage|rate)/i, codes: ['WHS4_100'], topic: 'immunization coverage (DTP3 tracer)' },
+  // Only after the catalogue finds nothing more specific (e.g. "HPV vaccination coverage").
+  { re: /(vaccin|immuniz)\w*\s+(coverage|rate)/i, codes: ['WHS4_100'], topic: 'immunization coverage (DTP3 tracer)', generic: true },
 ];
 
 function resolveTopic(text) {
@@ -37,9 +45,9 @@ function resolveTopic(text) {
     if (rule.sub) {
       for (const s of rule.sub) if (s.re.test(text)) return { topic: s.topic, indicatorCodes: [...s.codes] };
     }
-    return { topic: rule.topic, indicatorCodes: [...rule.codes] };
+    return { topic: rule.topic, indicatorCodes: [...rule.codes], generic: !!rule.generic };
   }
-  return { topic: null, indicatorCodes: [] };
+  return { topic: null, indicatorCodes: [], generic: false };
 }
 
 // Fold accents and curly apostrophes so "Côte d’Ivoire" matches GHO's "Cote d'Ivoire".
@@ -109,17 +117,39 @@ function resolveClaimedValue(text) {
   else if (/\b(about|around|approximately|roughly|nearly|almost)\b/i.test(text)) comparator = 'approx';
 
   const clean = (s) => Number(String(s).replace(/[ ,](?=\d{3}\b)/g, '').replace(/,/g, ''));
-  let m = text.match(/(\d+(?:\.\d+)?)\s*(?:%|percent|per cent)/i);
+  let m = text.match(/(?<![A-Za-z\d.-])(\d+(?:\.\d+)?)\s*(?:%|percent|per cent)/i);
   if (m) return { value: clean(m[1]), comparator, unitHint: 'percent' };
-  m = text.match(/(\d{1,3}(?:[ ,]\d{3})+|\d+(?:\.\d+)?)\s+(?:[a-z]+\s+){0,3}(?:cases|infections|deaths)/i);
+  m = text.match(/(?<![A-Za-z\d.-])(\d{1,3}(?:[ ,]\d{3})+|\d+(?:\.\d+)?)\s+(?:[a-z]+\s+){0,3}(?:cases|infections|deaths)/i);
   if (m) return { value: clean(m[1]), comparator, unitHint: 'count' };
   // Plain number that is not a year.
-  for (const mm of text.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])/g)) {
+  // Digits glued to a name (MCV2, DTP3, PCV3, COVID-19) are never the claimed value.
+  for (const mm of text.matchAll(/(?<![A-Za-z\d.-])(\d+(?:\.\d+)?)(?![\d.])/g)) {
     const n = Number(mm[1]);
     if (Number.isInteger(n) && n >= 1900 && n <= 2099 && !/%|percent|cases/i.test(text.slice(mm.index, mm.index + mm[0].length + 12))) continue;
     return { value: n, comparator, unitHint: null };
   }
   return null;
+}
+
+// Words that never identify a topic on their own (question filler, measures, places, time).
+const STOP = new Set(('what which who whom whose when where why how does did do is are was were be been the a an of in on at for to from by with and or ' +
+  'than then that this these those it its as into about between across among per vs versus compare compared comparison country countries region regions ' +
+  'global globally world worldwide latest recent current year years data rate rates level levels number numbers trend trends change changed ' +
+  'highest lowest most least high low average total population people percent percentage share estimate estimates estimated reported report ' +
+  'according who gho value values figure figures statistics statistic since until during over under more less much many there their have has had ' +
+  'show tell give list find coverage incidence prevalence mortality deaths cases case vaccination vaccine immunization immunisation ' +
+  'vaccinated received receive dose doses among aged age girls boys women men ' +
+  'affect affected impact effect region african american european proportion ratio life health public meaning').split(' '));
+
+/** Distinctive topic words for a catalogue search, longest first (e.g. ['malaria'], ['expectancy', 'life']). */
+export function topicTerms(text) {
+  const words = contentWords(text).filter((w) => !STOP.has(w));
+  return [...new Set(words)].sort((a, b) => b.length - a.length);
+}
+
+/** All lowercase content words (letters/digits, 2+ chars, not years) for match scoring. */
+export function contentWords(text) {
+  return (fold(String(text)).match(/[a-z][a-z0-9-]+/g) ?? []).filter((w) => !['the', 'and', 'of', 'in', 'for', 'to', 'was', 'what', 'is'].includes(w));
 }
 
 /**
@@ -129,13 +159,14 @@ function resolveClaimedValue(text) {
  */
 export function parseQuery(text) {
   const raw = String(text ?? '');
-  const { topic, indicatorCodes } = resolveTopic(raw);
+  const { topic, indicatorCodes, generic } = resolveTopic(raw);
   const { countries, rest } = resolveCountries(raw);
   const regions = resolveRegions(rest);
   const { years, latest } = resolveYears(raw);
   const measure = /coverage|vaccin|immuniz/i.test(raw) ? 'coverage' : /cases|incidence|outbreak/i.test(raw) ? 'cases' : null;
   const claimed = resolveClaimedValue(raw);
-  return { topic, indicatorCodes, countries, regions, years, latest: latest && !years.length, measure, claimed, raw };
+  // rest: the text with country names blanked, for catalogue topic words.
+  return { topic, indicatorCodes, generic, countries, regions, years, latest: latest && !years.length, measure, claimed, raw, rest };
 }
 
 export const countryLabel = (iso3) => ISO3_TO_COUNTRY[iso3] ?? iso3;

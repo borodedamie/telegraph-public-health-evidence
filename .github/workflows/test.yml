@@ -3,6 +3,7 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -11,6 +12,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test # unit + parser table + Worker booted under workerd
+        timeout-minutes: 5
       - run: node scripts/validate-yaml.js --offline
       # Live WHO GHO calls against the Worker; GHO outages should not block merges.
       - name: live checks (Worker)

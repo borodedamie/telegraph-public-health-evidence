@@ -66,10 +66,17 @@ GET /research?question=measles vaccination coverage in Nigeria in 2022
 - Data: `GET /<IndicatorCode>?$filter=SpatialDim eq 'NGA' and TimeDim eq 2022`.
   Some indicators use `SpatialDimValueCode` / `TimeDimValueCode`; the client
   detects the OData property error and retries with the alternate schema.
-- Curated, live-verified codes: `WHS8_110` (MCV1 %), `MCV2` (MCV2 %), `mslv`,
+- Curated, live-verified codes: `WHS8_110` (MCV1 %), `MCV2` (MCV2 %),
   `WHS3_62` (measles reported cases), `WHS4_100` (DTP3 %), `WHS3_49` (polio
-  cases), `poliov` (polio coverage %), `MDG_0000000020` (TB incidence per
-  100 000). Other indicators can be resolved via the catalogue at runtime.
+  cases), `WHS4_544` (polio IPVc coverage %), `MDG_0000000020` (TB incidence per
+  100 000), `TB_e_mort_exc_tbhiv_num` / `MDG_0000000017` (TB deaths). (`poliov`
+  and `mslv` hold no data in GHO any more.) Anything else is resolved through
+  the live indicator catalogue (`contains(tolower(IndicatorName), ...)`), scored
+  on whole-word overlap with the question; a pick with no data falls back to
+  the runner-up.
+- A question naming no place is answered for `GLOBAL` plus every WHO region.
+  Every non-empty question gets a 200: the Telegraph node counts a 400 as "no
+  answer" (registration #6547 was rejected 0/5 for exactly that).
 - Each answer cites the **reproducible API query URL** that produced the value.
 - WHO GHO data is public health statistics; see WHO's data usage / licensing
   terms. This miner adds no proprietary data.

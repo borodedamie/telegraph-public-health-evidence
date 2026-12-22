@@ -17,7 +17,25 @@ const CASES = [
   { name: 'research no-data 1950', path: '/research',
     q: { question: 'measles vaccination coverage in Nigeria in 1950' },
     check: (b) => /no gho record found/i.test(b.answer) && b.sources.length > 0 },
-  { name: 'research unparseable -> 400', path: '/research', q: { question: 'what is the meaning of life?' }, status: 400 },
+  // The node counts any non-200 as "no answer" (registration #6547 was rejected 0/5 on 400s).
+  { name: 'research non-health -> 200 not-held', path: '/research', q: { question: 'what is the meaning of life?' },
+    check: (b) => /no matching public-health statistic/.test(b.answer) && b.brief.length <= 80 },
+  { name: 'research empty -> 400', path: '/research', q: { question: '' }, status: 400 },
+  { name: 'research no place -> global + regions', path: '/research',
+    q: { question: 'What is the global measles vaccination coverage (MCV1) for the most recent year?' },
+    check: (b) => /^Global \(GLOBAL\)/.test(b.answer) && /%/.test(b.brief) },
+  { name: 'research "which region highest" names it', path: '/research',
+    q: { question: 'Which WHO region has the highest tuberculosis incidence?' },
+    check: (b) => /has the highest tuberculosis incidence/.test(b.answer) && /is highest/.test(b.brief) },
+  { name: 'research uncurated topic via catalogue (malaria)', path: '/research',
+    q: { question: 'What is the estimated malaria incidence in Nigeria?' },
+    check: (b) => /MALARIA_EST_INCIDENCE/.test(b.sources.join(' ')) && /Nigeria/.test(b.answer) },
+  { name: 'research HPV beats the DTP3 tracer', path: '/research',
+    q: { question: 'What is HPV vaccination coverage among girls in the UK?' },
+    check: (b) => /HPV/.test(b.answer) && !/WHS4_100/.test(b.sources.join(' ')) },
+  { name: 'research out of scope (clinical trials) -> not held', path: '/research',
+    q: { question: 'What are the EU clinical trial results for a new measles vaccine?' },
+    check: (b) => /does not hold/.test(b.answer) && b.sources.length === 0 },
   // FACT_CHECK_GENERAL
   { name: 'factcheck true (51%)', path: '/factcheck',
     q: { claim: "Nigeria's MCV1 measles vaccination coverage among 1-year-olds was 51% in 2022." },
@@ -47,6 +65,15 @@ const CASES = [
   { name: 'research Niger (previously unmapped) resolves', path: '/research',
     q: { question: 'DTP3 vaccination coverage in Niger in 2022' },
     check: (b) => /Niger \(NER/.test(b.answer) && !/null/.test(b.answer) },
+  { name: 'factcheck ranking claim (Africa lowest MCV2) -> True', path: '/factcheck',
+    q: { claim: 'The African Region has the lowest MCV2 coverage of any WHO region.' },
+    check: (b) => b.verdict === 'True' && /Africa/.test(b.reasoning) },
+  { name: 'factcheck efficacy -> Unverified (not coverage)', path: '/factcheck',
+    q: { claim: 'The measles vaccine is 97% effective after two doses.' },
+    check: (b) => b.verdict === 'Unverified' },
+  { name: 'factcheck global claim (no place named)', path: '/factcheck',
+    q: { claim: 'Global MCV1 coverage was 83% in 2023.' },
+    check: (b) => ['True', 'Mostly True'].includes(b.verdict) && /GLOBAL/.test(b.reasoning) },
   { name: 'factcheck unresolvable -> Unverified', path: '/factcheck',
     q: { claim: 'Vitamin C cures measles.' },
     check: (b) => b.verdict === 'Unverified' },
@@ -65,7 +92,9 @@ for (const c of CASES) {
   } catch (err) {
     body = { error: err.message };
   }
-  const ok = c.status ? status === c.status : status === 200 && c.check(body);
+  // A malformed/unexpected body (e.g. an HTML page from the wrong server) must report FAIL, not crash.
+  let ok = false;
+  try { ok = c.status ? status === c.status : status === 200 && c.check(body); } catch { ok = false; }
   if (ok) pass++;
   const summary = body.brief ?? body.verdict ?? body.error ?? '';
   console.log(`${ok ? 'PASS' : 'FAIL'} ${status} ${String(Date.now() - t0).padStart(5)}ms ${c.name}\n     -> ${summary}`);

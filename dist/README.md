@@ -1,1 +1,0 @@
-This folder contains the built output assets for the worker "publichealth-evidence" generated at 2026-12-20T02:32:41.350Z.

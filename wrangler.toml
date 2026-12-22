@@ -8,3 +8,7 @@ compatibility_date = "2024-12-01"
 type = "Text"
 globs = ["**/*.yaml"]
 fallthrough = true
+
+# Workers Logs: keeps request logs (incl. the node's validation questions) for review.
+[observability]
+enabled = true

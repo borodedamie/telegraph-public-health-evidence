@@ -46,3 +46,35 @@ export function ghoRouter(extra) {
     return { body: { value: [] } };
   };
 }
+
+// ---- English Wikipedia fixtures (no network) for the general-claim judge ----
+export const MYTH_SCIENCE = 'List of common misconceptions about science, technology, and mathematics';
+export const MYTH_HISTORY = 'List of common misconceptions about history';
+export const MYTH_ARTS = 'List of common misconceptions about arts and culture';
+export const MYTH_MIDDLE = 'List of common misconceptions about the Middle Ages';
+// An entry that corrects by negation; unrelated to geography claims, so misconceptions() is
+// readable (non-empty) without matching them.
+export const SUGAR_MYTH = 'Sugar does not cause hyperactivity in children. Double-blind trials show no difference.';
+export const GREAT_WALL_MYTH = 'The Great Wall of China is not visible from the Moon with the naked eye. None of the Apollo astronauts reported seeing any specific human-made object from the Moon, and even Earth-orbiting astronauts can barely see it.';
+
+/**
+ * Mock Wikipedia Action API. `searches` maps a srsearch query to result titles; `articles` and
+ * `myths` map a titles param to plain extract text (absent => missing page). `fail` makes every
+ * Wikipedia call an upstream error (HTTP 400), so the judge answers Unverified. Non-Wikipedia URLs
+ * return null so a GHO router can be composed after it.
+ */
+export function wikiRouter({ searches = {}, articles = {}, myths = {}, fail = false } = {}) {
+  return (url) => {
+    if (!url.includes('en.wikipedia.org')) return null;
+    if (fail) return { status: 400, body: {} };
+    const u = new URL(url);
+    if (u.searchParams.get('list') === 'search') {
+      const q = u.searchParams.get('srsearch');
+      return { body: { query: { search: (searches[q] ?? []).map((t) => ({ title: t })) } } };
+    }
+    const title = u.searchParams.get('titles');
+    const extract = articles[title] ?? myths[title];
+    if (extract == null) return { body: { query: { pages: [{ missing: true }] } } };
+    return { body: { query: { pages: [{ title, extract }] } } };
+  };
+}

@@ -72,7 +72,7 @@ test('an unreadable API is an UpstreamError, never empty data', async () => {
 test('fetchCatalogue returns the indicator list', async () => {
   installFetch((url) => {
     assert.ok(url.includes('/Indicator?'));
-    assert.ok(url.includes(encodeURIComponent("contains(IndicatorName,'measles')")));
+    assert.ok(url.includes(encodeURIComponent("contains(tolower(IndicatorName),'measles')")));
     return { body: { value: [{ IndicatorCode: 'WHS8_110', IndicatorName: 'MCV1 (%)' }] } };
   });
   const list = await fetchCatalogue('measles');

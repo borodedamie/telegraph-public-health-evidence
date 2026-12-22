@@ -1,7 +1,7 @@
 // Shared upstream access: timeouts, one retry on transient failure, a TTL cache.
 // Mirrors the conventions of the euromed-evidence miner.
 
-const UA = 'PublicHealthEvidence/1.0 (WHO GHO grounded miner; Telegraph Season II Mission 17)';
+const UA = 'PublicHealthEvidence/1.0 (Telegraph miner; WHO GHO + English Wikipedia; +https://github.com/borodedamie/telegraph-public-health-evidence)';
 
 export class UpstreamError extends Error {
   constructor(source, message) {

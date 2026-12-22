@@ -1,10 +1,18 @@
-// FACT_CHECK_GENERAL: judge a claim against the WHO GHO register record.
-// Absent data => Unverified, NEVER False. Right number with wrong
-// denominator/units/year framing => Misleading. Reasoning quotes the record.
+// FACT_CHECK_GENERAL:
+//  - a public-health statistic claim (a curated GHO indicator topic AND a country/WHO region) is
+//    judged against the live WHO GHO register record. Absent data => Unverified, NEVER False. Right
+//    number with wrong denominator/units/year framing => Misleading. Reasoning quotes the record.
+//  - any other claim is judged on English Wikipedia (common-misconception lists + article text) by
+//    generalCheck, quoting the sentence each verdict rests on. Unsettled => Unverified, never guessed.
+// Deterministic and LLM-free; keyless public sources only (WHO GHO + English Wikipedia).
 import { InputError } from '../http.js';
 import { parseQuery, countryLabel } from '../parse.js';
-import { fetchParsed } from './common.js';
+import { fetchWithFallback, resolveIndicators, OUT_OF_SCOPE, ALL_REGIONS } from './common.js';
 import { INDICATORS, REGION_NAMES, fmtNumber, unitSuffix, recordQuote } from '../sources/gho.js';
+import { generalCheck } from './general.js';
+
+// Words that make a claim a population health statistic (with a place or a number).
+const HEALTH_STAT = /\b(incidence|prevalence|mortality|death rate|deaths?|coverage|vaccinat\w*|immuni[sz]\w*|life expectancy|cases|malaria|hiv|aids|tuberculosis|tb|hepatitis|stunting|wasting|obesity|anaemia|anemia|suicide|per (?:1,?000|100,? ?000)\b)/i;
 
 const ROUND_TOL = 0.5; // values are reported rounded (e.g. integer percent)
 
@@ -67,20 +75,52 @@ export async function factCheck(input) {
   const claim = String(input?.claim ?? '').trim();
   if (!claim) throw new InputError('claim is required');
   if (claim.length > 600) throw new InputError('claim may be at most 600 characters');
+  const unverified = (reasoning, sources = []) => ({ claim, verdict: 'Unverified', brief: 'Unverified', answer: `Unverified. ${reasoning}`, reasoning, sources });
   const p = parseQuery(claim);
 
-  if (!p.indicatorCodes.length || (!p.countries.length && !p.regions.length)) {
-    return {
-      claim,
-      verdict: 'Unverified',
-      reasoning: 'The claim does not name a public-health indicator and country/WHO region that the WHO Global Health Observatory holds, so it cannot be checked against this register. Unverified means "not checkable here", not False.',
-      sources: [],
-    };
+  // Gate: the WHO GHO path is only for a genuine public-health statistic claim — a curated
+  // public-health indicator topic (measles/vaccination/coverage/MCV1/MCV2/DTP3/polio/TB/incidence ...)
+  // AND a country or WHO region. Anything else (a general claim, or a topic naming no place) goes to
+  // the Wikipedia judge, so a stray word ("capital", "France") can never match a GHO indicator.
+  const outOfScope = OUT_OF_SCOPE.test(claim);
+  // Catalogue topics (malaria, HIV, life expectancy...) count too when the claim reads as a health
+  // statistic; "Paris is the capital of France" names a place but no health measure, so it stays out.
+  const healthStat = p.indicatorCodes.length > 0 || HEALTH_STAT.test(claim);
+  const publicHealth = !outOfScope && healthStat && (p.countries.length > 0 || p.regions.length > 0 || p.claimed != null);
+  if (outOfScope) {
+    return unverified('The claim is outside this register\'s remit (clinical trials, drug labels, dosing, side-effects or vaccine efficacy), so it is not checked against WHO GHO. Unverified means "not checkable here", not False.');
+  }
+  if (!publicHealth) return generalCheck(claim, unverified);
+
+  await resolveIndicators(p);
+  // No GHO indicator after all: let the Wikipedia judge try rather than answering a bare Unverified.
+  if (!p.indicatorCodes.length) return generalCheck(claim, unverified);
+
+  // "X region has the lowest/highest ... of any region": a ranking claim, judged across every WHO region.
+  const superlative = claim.match(/\b(highest|lowest|most|least|best|worst)\b/i)?.[1].toLowerCase();
+  const subject = p.regions.length === 1 && !p.countries.length && p.regions[0] !== 'GLOBAL' ? p.regions[0] : null;
+  if (superlative && subject && !p.claimed) {
+    const { records: all, sources: rs } = await fetchWithFallback({ ...p, regions: ALL_REGIONS.filter((r) => r !== 'GLOBAL') });
+    const pool = all.filter((r) => r.numericValue != null && (!p.years.length || p.years.includes(r.year)));
+    if (pool.length >= 2) {
+      const max = /highest|most|best/.test(superlative);
+      const top = pool.reduce((a, b) => ((max ? b.numericValue > a.numericValue : b.numericValue < a.numericValue) ? b : a));
+      const ok = top.iso3 === subject;
+      const list = [...pool].sort((a, b) => (max ? b.numericValue - a.numericValue : a.numericValue - b.numericValue))
+        .map((r) => `${r.country} ${fmtNumber(r.numericValue)}${unitSuffix(r.units)} (${r.year})`).join('; ');
+      return {
+        claim,
+        verdict: ok ? 'True' : 'False',
+        reasoning: `WHO GHO register, ${pool[0].indicatorCode} (${pool[0].indicatorName}) by WHO region, ${max ? 'highest' : 'lowest'} first: ${list}. ${ok ? `${top.country} is the ${max ? 'highest' : 'lowest'}, as claimed.` : `The ${max ? 'highest' : 'lowest'} is ${top.country}, not ${REGION_NAMES[subject] ?? subject}.`} ${caveatFor(pool)}`,
+        sources: rs,
+      };
+    }
   }
 
-  const { records, sources } = await fetchParsed(p);
-  const spatialNames = [...p.countries.map(countryLabel), ...p.regions.map((c) => REGION_NAMES[c] ?? c)];
-  const names = p.indicatorCodes.map((c) => INDICATORS[c]?.short ?? c).join(' / ');
+  // A claim that names no place is about the global figure.
+  const { records, sources, regions } = await fetchWithFallback(p, { defaultRegions: ['GLOBAL'] });
+  const spatialNames = [...p.countries.map(countryLabel), ...regions.map((c) => REGION_NAMES[c] ?? c)];
+  const names = p.indicatorCodes.map((c) => INDICATORS[c]?.short ?? p.topic ?? c).join(' / ');
   const yearsText = p.years.length ? p.years.join(', ') : 'the most recent available year';
 
   if (!records.length) {
