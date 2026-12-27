@@ -23,15 +23,7 @@ description: >-
   are revised over time). When the register holds no matching record the
   answer says so (not found / Unverified) and never invents a number or
   returns a false negative; an unreadable API is an error (502), never "no
-  data". Fact checks (/factcheck) cover both (a) public-health statistics
-  claims grounded in the live WHO GHO register and (b) general claims
-  (history, science, geography, people, technology) judged against English
-  Wikipedia's lists of common misconceptions and article text, quoting the
-  sentence each verdict rests on; an absent or unsettled claim is Unverified,
-  never fabricated, and Wikipedia is a tertiary source. An unreadable
-  Wikipedia is reported as Unverified saying the source could not be read,
-  never a verdict drawn from a missing source. Public aggregate statistics
-  only, for research and comparison — not medical advice, no diagnosis,
+  data". Public aggregate statistics only, for research and comparison — not medical advice, no diagnosis,
   dosing or treatment guidance, and no personal medical data. Does not cover
   clinical trials or drug labels.
 
@@ -53,14 +45,6 @@ limitations:
     property: length
     value_num: 1000
     operator: lte
-  - code: MAX_PARAM_SIZE
-    message: The claim may be at most 600 characters.
-    param: claim
-    property: length
-    value_num: 600
-    operator: lte
-  - code: TERTIARY_SOURCE
-    message: General (non public-health) claims are judged against English Wikipedia, a tertiary source; each verdict quotes the sentence it rests on, and an absent or unsettled claim is Unverified, never fabricated.
 
 errors:
   message_path: message
@@ -94,35 +78,6 @@ endpoints:
             type: string
             intents: [RESEARCH_QUERY_GENERAL]
             description: The research question as asked, naming a disease/measure and optionally countries, WHO regions and years.
-  - path: /factcheck
-    external_path: /factcheck
-    method: GET
-    intents: [FACT_CHECK_GENERAL]
-    description: >-
-      FACT_CHECK_GENERAL for any factual claim. Pass ?claim= with the claim as
-      given. Two grounded paths, both deterministic and LLM-free: (a) a
-      public-health statistics claim (vaccination coverage percentages,
-      reported-case counts, incidence rates) naming a country/WHO region and
-      year is compared to the live WHO GHO register record, which is quoted in
-      reasoning with its value, year, country, units and revision date;
-      (b) any other general claim (history, science, geography, people,
-      technology) is judged against English Wikipedia — its lists of common
-      misconceptions and the article text — and reasoning quotes the sentence
-      the verdict rests on. Verdicts: True / Mostly True / Mixed / Misleading
-      (right number, wrong denominator/units/year framing) / Mostly False /
-      False; a claim the register does not hold, an unverifiable framing, or a
-      claim Wikipedia cannot settle is Unverified — never False just because
-      data is absent, and never fabricated. Wikipedia is a tertiary source; an
-      unreadable Wikipedia is Unverified saying the source could not be read.
-      HTTP 400 only for an empty or over-long claim, 502 when the GHO API
-      cannot be read for a public-health claim.
-    params:
-      query:
-        required:
-          - name: claim
-            type: string
-            intents: [FACT_CHECK_GENERAL]
-            description: The claim to check, as given.
 
 input_schema:
   type: object
@@ -132,10 +87,6 @@ input_schema:
       minLength: 1
       maxLength: 1000
       description: "/research: the research question in plain words."
-    claim:
-      type: string
-      maxLength: 600
-      description: "/factcheck: the claim to check."
 
 output_schema:
   type: object
@@ -153,17 +104,7 @@ output_schema:
     sources:
       type: array
       items: { type: string }
-      description: Reproducible source URLs the answer is drawn from — WHO GHO API query URLs for public-health claims, English Wikipedia article/list URLs for general claims.
-    claim:
-      type: string
-      description: "/factcheck: the claim checked."
-    verdict:
-      type: string
-      enum: ["True", "Mostly True", "Mixed", "Misleading", "Mostly False", "False", "Unverified"]
-      description: "/factcheck: the verdict."
-    reasoning:
-      type: string
-      description: "/factcheck: the quoted GHO register record (public-health claims) or the quoted English Wikipedia sentence (general claims), and which part of the claim it supports or contradicts."
+      description: Reproducible WHO GHO API query URLs the answer is drawn from.
     error:
       type: string
     message:
@@ -181,17 +122,6 @@ intent_mapping:
       source_count: { path: source_count }
       sources: { path: sources }
       brief: { path: brief }
-  FACT_CHECK_GENERAL:
-    endpoint: /factcheck
-    input:
-      claim:
-        from: claim
-        how: The claim exactly as given.
-    output:
-      claim: { path: claim }
-      verdict: { path: verdict }
-      reasoning: { path: reasoning }
-      sources: { path: sources }
 
 semantics:
   signal_mapping:
@@ -199,4 +129,3 @@ semantics:
     reason_field: answer
   supported_intents:
     - RESEARCH_QUERY_GENERAL
-    - FACT_CHECK_GENERAL
