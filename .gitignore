@@ -5,3 +5,4 @@ foundation/
 *.log
 .DS_Storedist/
 .wrangler/
+/dist/
